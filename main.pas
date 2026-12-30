@@ -21,7 +21,7 @@ const
     SCREEN_W = 1280;
     SCREEN_H = 720;
     MAX_BULLETS = 256;
-    MAX_ENEMIES = 32;
+    MAX_ENEMIES = 30;
     BULLET_SPEED = 780.0;
     MAX_ENEMY_SPEED = 420.0;
     MAX_LIVES = 5;
@@ -55,6 +55,8 @@ type
         MissingOpIdx: Integer;
         TargetResult: Integer;
     end;
+    TScreen = (ScreenMain, ScreenPause, ScreenGame);
+    TAction = (Next, Previous);
 
 var
     Window: PSDL_Window = nil;
@@ -71,6 +73,7 @@ var
     Enemies: array[0..MAX_ENEMIES - 1] of TEnemy;
     SpawnTimer: Single = 2.0;
     Score: Integer = 0;
+    Screen: TScreen;
 
 function ApplyOp(A, B: Integer; Op: TOpKind; out Value: Integer): Boolean;
 begin
@@ -159,30 +162,28 @@ begin
     SDL_SetRenderScale(Renderer, 1.0, 1.0);
 end;
 
-procedure GenerateMathProblem(var E: TEnemy; AllowThreeOperands: Boolean);
+procedure GenerateMathProblem(var E: TEnemy);
 const MAX_TRIES = 120;
 var
-    TryCount, I, OpCount, MatchCount, CandidateVal: Integer;
+    TryCount, I, MatchCount, CandidateVal: Integer;
     TestOps: array[0..1] of TOpKind;
     CandidateOp: TOpKind;
 begin
     for TryCount := 1 to MAX_TRIES do begin
-        if AllowThreeOperands and (Random(100) < 55) then OpCount := 2 else OpCount := 1;
-        E.OperandCount := OpCount + 1;
+        E.OperandCount := 2;
 
         for I := 0 to E.OperandCount - 1 do E.Operands[I] := 1 + Random(9);
-        for I := 0 to OpCount - 1 do E.Ops[I] := TOpKind(Random(Ord(High(TOpKind)) + 1));
+        E.Ops[0] := TOpKind(Random(Ord(High(TOpKind)) + 1));
 
-        E.MissingOpIdx := Random(OpCount);
+        E.MissingOpIdx := 0;
 
         if not EvalExpression(E.OperandCount, E.Operands, E.Ops, E.TargetResult) then Continue;
         if (E.TargetResult < -20) or (E.TargetResult > 99) then Continue;
 
         MatchCount := 0;
-
-        for I := 0 to OpCount - 1 do TestOps[I] := E.Ops[I];
+        TestOps[0] := E.Ops[0];
         for CandidateOp := Low(TOpKind) to High(TOpKind) do begin
-            TestOps[E.MissingOpIdx] := CandidateOp;
+            TestOps[0] := CandidateOp;
             if EvalExpression(E.OperandCount, E.Operands, TestOps, CandidateVal) then
                 if CandidateVal = E.TargetResult then Inc(MatchCount);
         end;
@@ -249,15 +250,20 @@ begin
         Enemies[I].Radius := 48.0;
         Enemies[I].HP := 1;
         Enemies[I].FlashTimer := 0.0;
-        GenerateMathProblem(Enemies[I], Score >= 3);
+        GenerateMathProblem(Enemies[I]);
         Exit;
     end;
 end;
 
-procedure CycleAmmo(var ActiveOp: TOpKind);
+procedure CycleAmmo(var ActiveOp: TOpKind; Action: TAction);
 begin
-    if ActiveOp = High(TOpKind) then ActiveOp := Low(TOpKind)
-    else ActiveOp := Succ(ActiveOp);
+    if Action = Next then begin
+        if ActiveOp = High(TOpKind) then ActiveOp := Low(TOpKind)
+        else ActiveOp := Succ(ActiveOp);
+    end else begin
+        if ActiveOp = Low(TOpKind) then ActiveOp := High(TOpKind)
+        else ActiveOp := Pred(ActiveOp);
+    end;
 end;
 
 procedure UpdateCombat(Delta: Single);
@@ -320,7 +326,6 @@ var
     MoveX, MoveY, Len, MouseX, MouseY: Single;
     Buttons: UInt32;
     CurrSpeed: Single;
-    isMoving: Boolean;
 begin
     if P.FireCooldown > 0.0 then P.FireCooldown := P.FireCooldown - Delta;
 
@@ -329,18 +334,10 @@ begin
     Keys := SDL_GetKeyboardState(nil);
     if Keys <> nil then begin
         MoveX := 0.0; MoveY := 0.0;
-        if Keys[SDL_SCANCODE_W] then begin
-            isMoving:=True; MoveY := MoveY - 1.0;
-        end else isMoving:=False;
-        if Keys[SDL_SCANCODE_S] then begin
-            isMoving:=True; MoveY := MoveY + 1.0;
-        end else isMoving:=False;
-        if Keys[SDL_SCANCODE_A] then begin
-            isMoving:=True; MoveX := MoveX - 1.0;
-        end else isMoving:=False; 
-        if Keys[SDL_SCANCODE_D] then begin
-            isMoving:=True; MoveX := MoveX + 1.0;
-        end else isMoving:=False;
+        if Keys[SDL_SCANCODE_W] then MoveY := MoveY - 1.0;
+        if Keys[SDL_SCANCODE_S] then MoveY := MoveY + 1.0;
+        if Keys[SDL_SCANCODE_A] then MoveX := MoveX - 1.0;
+        if Keys[SDL_SCANCODE_D] then MoveX := MoveX + 1.0;
         
         if (Keys[SDL_SCANCODE_LSHIFT]) and ((MoveX <> 0) or (MoveY <> 0)) then CurrSpeed:=CurrSpeed*2.0 else CurrSpeed:=P.Speed;
         Len := Hypot(MoveX, MoveY);
@@ -375,6 +372,24 @@ begin
     end;
 end;
 
+procedure ManuScreen;
+var Rect: TSDL_FRect;
+begin
+    Rect.x := 0; Rect.y := 0;
+    Rect.w := SCREEN_W; Rect.h := SCREEN_H;
+    SDL_SetRenderDrawColor(Renderer, 10, 12, 18, 200);
+    SDL_RenderFillRect(Renderer, @Rect);
+
+    RenderScaledDebugText(Renderer, SCREEN_W * 0.5 - 125.0, SCREEN_H * 0.5 - 32.0, 2.5, 'Operator - Shooter', 255, 95, 95);
+    RenderScaledDebugText(Renderer, SCREEN_W * 0.5 - 100.0, SCREEN_H * 0.5 + 24.0, 1.4, 'TEKAN [ENTER] UNTUK MULAI', 255, 255, 255);
+    RenderScaledDebugText(Renderer, SCREEN_W * 0.5 - 100.0, SCREEN_H * 0.5 + 50.0, 1.4, 'Control:', 230, 230, 230);
+    RenderScaledDebugText(Renderer, SCREEN_W * 0.5 - 100.0, SCREEN_H * 0.5 + 65.0, 1.4, 'WASD: Move', 230, 230, 230);
+    RenderScaledDebugText(Renderer, SCREEN_W * 0.5 - 100.0, SCREEN_H * 0.5 + 80.0, 1.4, 'Shift: Sprint', 230, 230, 230);
+    RenderScaledDebugText(Renderer, SCREEN_W * 0.5 - 100.0, SCREEN_H * 0.5 + 95.0, 1.4, 'L Click: Shoot', 230, 230, 230);
+    RenderScaledDebugText(Renderer, SCREEN_W * 0.5 - 100.0, SCREEN_H * 0.5 + 110.0, 1.4, 'R Click: Switch Bullet (Next)', 230, 230, 230);
+    RenderScaledDebugText(Renderer, SCREEN_W * 0.5 - 100.0, SCREEN_H * 0.5 + 125.0, 1.4, 'CTRL + R Click: Switch Bullet (Previous)', 230, 230, 230);
+end;
+
 procedure RenderGame;
 var
     I, Idx: Integer;
@@ -385,6 +400,12 @@ var
 begin
     SDL_SetRenderDrawColor(Renderer, 24, 28, 36, 255);
     SDL_RenderClear(Renderer);
+
+    if Screen = ScreenMain then begin
+        ManuScreen;
+        SDL_RenderPresent(Renderer);
+        Exit;
+    end;
 
     for I := 0 to MAX_ENEMIES - 1 do if Enemies[I].Active then begin
         Rect.x := Enemies[I].X - Enemies[I].Radius;
@@ -468,7 +489,8 @@ end;
 
 var
     Keys: PBoolean;
-    RDown: Boolean;
+    RDown, EnterDown: Boolean;
+    PrevEnterKey: Boolean = False;
 begin
     Randomize;
     if not SDL_Init(SDL_INIT_VIDEO) then Halt(1);
@@ -478,14 +500,21 @@ begin
     if Renderer = nil then begin SDL_DestroyWindow(Window); SDL_Quit; Halt(1); end;
 
     InitGame;
+    Screen := ScreenMain;
     LastTicks := SDL_GetTicks;
 
     while Running do begin
         while SDL_PollEvent(@Event) do begin
             if Event.common.type_ = SDL_EVENT_QUIT then Running := False
             else if (Event.common.type_ = SDL_EVENT_MOUSE_BUTTON_DOWN) and
-                    (Event.button.button = SDL_BUTTON_RIGHT) then
-                CycleAmmo(Player.ActiveAmmo);
+                    (Event.button.button = SDL_BUTTON_RIGHT) then begin
+                Keys := SDL_GetKeyboardState(nil);
+                if (Keys <> nil) and
+                        (Keys[SDL_SCANCODE_LCTRL] or Keys[SDL_SCANCODE_RCTRL]) then
+                    CycleAmmo(Player.ActiveAmmo, Previous)
+                else
+                    CycleAmmo(Player.ActiveAmmo, Next);
+            end;
         end;
 
         NowTicks := SDL_GetTicks;
@@ -493,7 +522,11 @@ begin
         LastTicks := NowTicks;
 
         Keys := SDL_GetKeyboardState(nil);
-        if Player.Lives > 0 then begin
+        if Screen = ScreenMain then begin
+            EnterDown := (Keys <> nil) and Keys[SDL_SCANCODE_RETURN];
+            if EnterDown and (not PrevEnterKey) then Screen := ScreenGame;
+            PrevEnterKey := EnterDown;
+        end else if Player.Lives > 0 then begin
             PrevRKey := False;
             UpdatePlayer(Player, Dt);
             UpdateCombat(Dt);
